@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Focus, Globe, Sparkles } from 'lucide-react';
+import { Focus, Globe, Sparkles, FileJson, HardDrive } from 'lucide-react';
 import { useLanguage } from './i18n/LanguageContext';
 import type {
   AspectRatioPreset,
@@ -7,7 +7,6 @@ import type {
   AudioTrackClip,
   CloudLutPreset,
   CloudProjectSummary,
-  CloudReviewSession,
   ColorGrade,
   MediaAsset,
   ProjectState,
@@ -45,20 +44,29 @@ import { MediaPoolPanel } from './components/MediaPoolPanel';
 import { ColorWorkspacePanel } from './components/ColorWorkspacePanel';
 import { ColorScopes } from './components/ColorScopes';
 import { DeliverPanel } from './components/DeliverPanel';
-import { CloudPanel } from './components/CloudPanel';
-import { useFirebase } from './contexts/FirebaseContext';
+import { LocalVaultPanel } from './components/LocalVaultPanel';
+import { PWAInstallButton } from './components/PWAInstallButton';
+import { OfflineIndicator } from './components/OfflineIndicator';
 import {
-  addReviewCommentInFirestore,
-  approveReviewShareInFirestore,
-  createReviewShareInFirestore,
-  deleteLutFromFirestore,
-  deleteProjectFromFirestore,
-  loadReviewShareFromFirestore,
-  saveLutToFirestore,
-  saveProjectToFirestore,
-  subscribeUserLuts,
-  subscribeUserProjects,
-} from './engine/firestoreCloudService';
+  deleteLocalExportBlob,
+  deleteLocalLut,
+  deleteLocalProject,
+  listLocalExportSummaries,
+  listLocalLuts,
+  listLocalMediaBlobs,
+  listLocalProjects,
+  loadDraftSnapshotLocal,
+  openJsonWithPicker,
+  parseAndValidateProjectBackup,
+  sanitizeProjectFileName,
+  saveBlobWithPicker,
+  saveDraftSnapshotLocal,
+  saveLocalLut,
+  saveLocalMediaBlob,
+  saveLocalProjectSummary,
+  serializeProjectBackup,
+  type StoredLocalExportSummary,
+} from './engine/localStorageDb';
 
 const DRAFT_STORAGE_KEY = 'lumina_studio_draft_v1';
 const MEDIA_POOL_STORAGE_KEY = 'lumina_studio_media_pool_v1';
@@ -136,7 +144,6 @@ function reflowClipsSequentially(clips: TimelineClip[]): TimelineClip[] {
 
 export default function App() {
   const { lang, toggleLang, tr } = useLanguage();
-  const { user, authReady, signingIn, signInWithGoogle } = useFirebase();
   const [workspace, setWorkspace] = useState<WorkspaceTab>('edit');
   const [project, setProject] = useState<ProjectState>(() => loadInitialProjectDraft());
   const [mediaAssets, setMediaAssets] = useState<MediaAsset[]>(() => loadInitialMediaAssets());
@@ -155,10 +162,10 @@ export default function App() {
   const [scopeType, setScopeType] = useState<ScopeType>('parade');
   const [latestFrameData, setLatestFrameData] = useState<ImageData | null>(null);
 
-  // Cloud state
+  // 100% Local IndexedDB state (zero cloud / zero server)
   const [cloudProjects, setCloudProjects] = useState<CloudProjectSummary[]>([]);
   const [cloudLuts, setCloudLuts] = useState<CloudLutPreset[]>([]);
-  const [activeShare, setActiveShare] = useState<CloudReviewSession | null>(null);
+  const [savedExports, setSavedExports] = useState<StoredLocalExportSummary[]>([]);
   const [loadingCloud, setLoadingCloud] = useState<boolean>(false);
   const [toastMsg, setToastMsg] = useState<string | null>(null);
   const [undoClipsSnapshot, setUndoClipsSnapshot] = useState<TimelineClip[] | null>(null);
@@ -239,103 +246,120 @@ export default function App() {
     );
   }, [project.clips, selectedClipId, activeClipAtPlayhead]);
 
-  // Fetch local fallback Cloud Projects & LUTs when signed out, or subscribe to Firestore when authenticated
-  const refreshCloudData = useCallback(async () => {
-    if (user) return;
+  // Load 100% local projects, LUTs, exports, and persisted media blobs from IndexedDB on boot
+  const refreshLocalVault = useCallback(async () => {
     setLoadingCloud(true);
     try {
-      const [projRes, lutRes] = await Promise.all([
-        fetch('/api/cloud/projects'),
-        fetch('/api/cloud/luts'),
+      const [projects, luts, exportsList] = await Promise.all([
+        listLocalProjects(),
+        listLocalLuts(),
+        listLocalExportSummaries(),
       ]);
-      if (projRes.ok) {
-        const d = await projRes.json();
-        setCloudProjects(d.projects || []);
-      }
-      if (lutRes.ok) {
-        const d = await lutRes.json();
-        setCloudLuts(d.luts || []);
-      }
-    } catch {
-      // Silent network retry tolerance on boot
+      setCloudProjects(projects);
+      setCloudLuts(luts);
+      setSavedExports(exportsList);
     } finally {
       setLoadingCloud(false);
     }
-  }, [user]);
+  }, []);
 
   useEffect(() => {
-    if (!authReady) return;
-    if (!user) {
-      void refreshCloudData();
-      return;
-    }
+    void refreshLocalVault();
 
-    setLoadingCloud(true);
-    let projectsLoaded = false;
-    let lutsLoaded = false;
+    let cancelled = false;
+    // Rehydrate local media blobs & audio blobs saved on this device in IndexedDB
+    void (async () => {
+      try {
+        const [storedMedia, storedDraft] = await Promise.all([
+          listLocalMediaBlobs(),
+          loadDraftSnapshotLocal(),
+        ]);
+        if (cancelled) return;
 
-    const unsubProjects = subscribeUserProjects(
-      user.uid,
-      (projects) => {
-        setCloudProjects(projects);
-        projectsLoaded = true;
-        if (lutsLoaded) setLoadingCloud(false);
-      },
-      () => setLoadingCloud(false)
-    );
+        const mediaUrlById = new Map<string, string>();
+        const restoredAssets: MediaAsset[] = [];
+        const restoredAudio: AudioPoolTrack[] = [];
 
-    const unsubLuts = subscribeUserLuts(
-      user.uid,
-      (luts) => {
-        setCloudLuts(luts);
-        lutsLoaded = true;
-        if (projectsLoaded) setLoadingCloud(false);
-      },
-      () => setLoadingCloud(false)
-    );
+        for (const item of storedMedia) {
+          const objectUrl = URL.createObjectURL(item.blob);
+          mediaUrlById.set(item.id, objectUrl);
+          if (item.kind === 'audio') {
+            restoredAudio.push({
+              id: item.id,
+              name: item.name,
+              mood: item.mood || 'Áudio Local',
+              duration: item.duration || 12,
+              seed: item.seed || 42,
+              src: objectUrl,
+            });
+          } else {
+            restoredAssets.push({
+              id: item.id,
+              name: item.name,
+              type: item.kind,
+              src: objectUrl,
+              duration: item.duration || (item.kind === 'video' ? 6 : 4),
+              width: item.width || 1920,
+              height: item.height || 1080,
+              cameraProfile:
+                item.cameraProfile ||
+                (item.kind === 'video' ? 'Vídeo Local (IndexedDB)' : 'Imagem Local (IndexedDB)'),
+              fps: item.fps || 30,
+            });
+          }
+        }
+
+        if (restoredAssets.length > 0) {
+          setMediaAssets((prev) => {
+            const existing = new Set(prev.map((a) => a.id));
+            return [...restoredAssets.filter((a) => !existing.has(a.id)), ...prev];
+          });
+        }
+        if (restoredAudio.length > 0) {
+          setAudioTracks((prev) => {
+            const existing = new Set(prev.map((t) => t.id));
+            return [...restoredAudio.filter((t) => !existing.has(t.id)), ...prev];
+          });
+        }
+
+        const applyRelink = (proj: ProjectState): ProjectState => ({
+          ...proj,
+          clips: proj.clips.map((c) => {
+            const localUrl = mediaUrlById.get(c.mediaId);
+            return localUrl ? { ...c, src: localUrl } : c;
+          }),
+          audioClips: proj.audioClips.map((a) => {
+            if (a.src && a.src.startsWith('local-audio://')) {
+              const id = a.src.replace('local-audio://', '');
+              const localUrl = mediaUrlById.get(id);
+              if (localUrl) return { ...a, src: localUrl };
+            }
+            return a;
+          }),
+        });
+
+        if (storedDraft && storedDraft.clips.length > 0) {
+          setProject((prev) => {
+            // Prefer IndexedDB draft when it is newer or matches current session
+            const draftTime = Date.parse(storedDraft.updatedAt || '0');
+            const prevTime = Date.parse(prev.updatedAt || '0');
+            const base = draftTime >= prevTime ? storedDraft : prev;
+            return applyRelink(base);
+          });
+        } else if (mediaUrlById.size > 0) {
+          setProject((prev) => applyRelink(prev));
+        }
+      } catch {
+        // IndexedDB unavailable (private mode fallback)
+      }
+    })();
 
     return () => {
-      unsubProjects();
-      unsubLuts();
+      cancelled = true;
     };
-  }, [authReady, user, refreshCloudData]);
+  }, [refreshLocalVault]);
 
-  useEffect(() => {
-    const params = new URLSearchParams(window.location.search);
-    const reviewId = params.get('review');
-    if (!reviewId || !authReady) return;
-
-    // Try Firestore first (supports both owner and external shared review links), then fall back to local Express store
-    loadReviewShareFromFirestore(reviewId)
-      .then((session) => {
-        if (session) {
-          setActiveShare(session);
-          setWorkspace('cloud');
-          return;
-        }
-        return fetch(`/api/cloud/share/${reviewId}`)
-          .then((r) => (r.ok ? r.json() : null))
-          .then((d) => {
-            if (d?.session) {
-              setActiveShare(d.session);
-              setWorkspace('cloud');
-            }
-          });
-      })
-      .catch(() => {
-        fetch(`/api/cloud/share/${reviewId}`)
-          .then((r) => (r.ok ? r.json() : null))
-          .then((d) => {
-            if (d?.session) {
-              setActiveShare(d.session);
-              setWorkspace('cloud');
-            }
-          })
-          .catch(() => {});
-      });
-  }, [authReady, user]);
-
-  // Debounced auto-save draft to localStorage
+  // Debounced auto-save draft to localStorage & IndexedDB (100% local, zero cloud)
   useEffect(() => {
     const timer = window.setTimeout(() => {
       try {
@@ -343,7 +367,8 @@ export default function App() {
       } catch {
         // Ignore quota exceeded
       }
-    }, 400);
+      void saveDraftSnapshotLocal(project);
+    }, 450);
     return () => window.clearTimeout(timer);
   }, [project]);
 
@@ -1062,33 +1087,40 @@ export default function App() {
     }, 1500);
   }, []);
 
-  const persistUploadedFile = useCallback(
-    async (file: File, tempUrl: string) => {
-      if (file.size > 30 * 1024 * 1024) {
+  const persistLocalMediaToIndexedDb = useCallback(
+    async (
+      id: string,
+      file: File,
+      kind: 'video' | 'image' | 'audio',
+      extra: { duration: number; width?: number; height?: number; mood?: string; seed?: number; cameraProfile?: string }
+    ) => {
+      try {
+        await saveLocalMediaBlob({
+          id,
+          name: file.name,
+          kind,
+          mimeType: file.type || (kind === 'video' ? 'video/mp4' : kind === 'audio' ? 'audio/mpeg' : 'image/png'),
+          sizeBytes: file.size,
+          duration: extra.duration,
+          width: extra.width,
+          height: extra.height,
+          cameraProfile: extra.cameraProfile,
+          fps: 30,
+          mood: extra.mood,
+          seed: extra.seed,
+          createdAt: new Date().toISOString(),
+          blob: file,
+        });
+      } catch {
         showToast(
           tr(
-            `"${file.name}" excede 30 MB e ficará disponível apenas nesta sessão.`,
-            `"${file.name}" exceeds 30 MB and will stay available for this session only.`
+            `"${file.name}" ficou disponível nesta sessão (espaço local insuficiente no navegador).`,
+            `"${file.name}" is available for this session only (browser local storage full).`
           )
         );
-        return;
-      }
-      try {
-        const res = await fetch('/api/media/upload', {
-          method: 'POST',
-          headers: { 'Content-Type': file.type || 'application/octet-stream' },
-          body: file,
-        });
-        if (!res.ok) return;
-        const data = await res.json();
-        if (data?.url) {
-          replaceMediaSrcEverywhere(tempUrl, data.url);
-        }
-      } catch {
-        // Keep local object URL for current session if upload fails
       }
     },
-    [replaceMediaSrcEverywhere, showToast, tr]
+    [showToast, tr]
   );
 
   const handleUploadFiles = (files: FileList) => {
@@ -1096,12 +1128,15 @@ export default function App() {
       const url = URL.createObjectURL(file);
 
       if (file.type.startsWith('audio/')) {
+        const trackId = `aud_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+        const seed = Math.floor(Math.random() * 80) + 10;
+        const mood = tr('Áudio Local', 'Local Audio');
         const newTrack: AudioPoolTrack = {
-          id: `aud_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+          id: trackId,
           name: file.name,
-          mood: tr('Áudio Importado', 'Imported Audio'),
+          mood,
           duration: 12.0,
-          seed: Math.floor(Math.random() * 80) + 10,
+          seed,
           src: url,
         };
         const probe = document.createElement('audio');
@@ -1109,30 +1144,45 @@ export default function App() {
         probe.onloadedmetadata = () => {
           const dur =
             Number.isFinite(probe.duration) && probe.duration > 0 ? probe.duration : 12;
+          const clamped = Math.min(1800, Number(dur.toFixed(1)));
           setAudioTracks((prev) =>
-            prev.map((t) =>
-              t.id === newTrack.id
-                ? { ...t, duration: Math.min(1800, Number(dur.toFixed(1))) }
-                : t
-            )
+            prev.map((t) => (t.id === trackId ? { ...t, duration: clamped } : t))
           );
+          void persistLocalMediaToIndexedDb(trackId, file, 'audio', {
+            duration: clamped,
+            mood,
+            seed,
+          });
         };
         setAudioTracks((prev) => [newTrack, ...prev]);
-        showToast(tr(`Áudio "${file.name}" adicionado às trilhas.`, `Audio "${file.name}" added to tracks.`));
-        persistUploadedFile(file, url);
+        showToast(
+          tr(
+            `Áudio "${file.name}" salvo localmente no dispositivo.`,
+            `Audio "${file.name}" saved locally on device.`
+          )
+        );
+        void persistLocalMediaToIndexedDb(trackId, file, 'audio', {
+          duration: 12,
+          mood,
+          seed,
+        });
         return;
       }
 
       const isVideo = file.type.startsWith('video/');
+      const assetId = `media_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+      const cameraProfile = isVideo
+        ? tr('Vídeo Local (IndexedDB)', 'Local Video (IndexedDB)')
+        : tr('Imagem Local (IndexedDB)', 'Local Image (IndexedDB)');
       const newAsset: MediaAsset = {
-        id: `media_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+        id: assetId,
         name: file.name,
         type: isVideo ? 'video' : 'image',
         src: url,
         duration: isVideo ? 6.0 : 4.0,
         width: 1920,
         height: 1080,
-        cameraProfile: isVideo ? tr('Upload Vídeo', 'Uploaded Video') : tr('Upload Imagem', 'Uploaded Image'),
+        cameraProfile,
         fps: 30,
       };
 
@@ -1141,24 +1191,47 @@ export default function App() {
         probe.src = url;
         probe.onloadedmetadata = () => {
           const dur = Number.isFinite(probe.duration) && probe.duration > 0 ? probe.duration : 6;
+          const clamped = Math.min(1800, Number(dur.toFixed(1)));
+          const width = probe.videoWidth || 1920;
+          const height = probe.videoHeight || 1080;
           setMediaAssets((prev) =>
             prev.map((a) =>
-              a.id === newAsset.id
-                ? {
-                    ...a,
-                    duration: Math.min(1800, Number(dur.toFixed(1))),
-                    width: probe.videoWidth || 1920,
-                    height: probe.videoHeight || 1080,
-                  }
+              a.id === assetId
+                ? { ...a, duration: clamped, width, height }
                 : a
             )
           );
+          void persistLocalMediaToIndexedDb(assetId, file, 'video', {
+            duration: clamped,
+            width,
+            height,
+            cameraProfile,
+          });
         };
+      } else {
+        void persistLocalMediaToIndexedDb(assetId, file, 'image', {
+          duration: 4.0,
+          width: 1920,
+          height: 1080,
+          cameraProfile,
+        });
       }
 
       setMediaAssets((prev) => [newAsset, ...prev]);
-      showToast(tr(`${file.name} adicionado à Biblioteca de Mídia.`, `${file.name} added to Media Pool.`));
-      persistUploadedFile(file, url);
+      showToast(
+        tr(
+          `${file.name} salvo na memória local do dispositivo.`,
+          `${file.name} saved to device local storage.`
+        )
+      );
+      if (isVideo) {
+        void persistLocalMediaToIndexedDb(assetId, file, 'video', {
+          duration: 6.0,
+          width: 1920,
+          height: 1080,
+          cameraProfile,
+        });
+      }
     });
   };
 
@@ -1430,154 +1503,205 @@ export default function App() {
 
   const handleSyncProjectToCloud = async () => {
     const thumb = captureFrameFnRef.current();
-    if (user) {
-      const savedProject = await saveProjectToFirestore(user.uid, project, thumb);
-      setProject(savedProject);
-      showToast(tr('Projeto sincronizado no Firestore.', 'Project synced to Firestore.'));
-      return;
-    }
-
-    const res = await fetch('/api/cloud/projects', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ project, thumbnailDataUrl: thumb }),
-    });
-    if (res.ok) {
-      const data = await res.json();
-      setProject(data.saved.project);
-      await refreshCloudData();
-      showToast(tr('Projeto salvo na nuvem local.', 'Project saved to local cloud.'));
-    }
+    const saved = await saveLocalProjectSummary(project, thumb);
+    setProject(saved.project);
+    await refreshLocalVault();
+    showToast(
+      tr(
+        'Cópia do projeto salva na memória local (IndexedDB).',
+        'Project snapshot saved to local device storage (IndexedDB).'
+      )
+    );
   };
 
   const handleSaveGradeAsCloudLut = async (name: string, grade: ColorGrade) => {
-    if (user) {
-      await saveLutToFirestore(user.uid, {
-        name,
-        author: user.displayName || user.email || 'Criador',
-        category: 'Look Criador',
-        grade,
-      });
-      showToast(tr(`Look "${name}" salvo no Firestore.`, `Look "${name}" saved to Firestore.`));
-      return;
-    }
-
-    const res = await fetch('/api/cloud/luts', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        name,
-        author: 'Criador',
-        category: 'Look Criador',
-        grade,
-      }),
+    await saveLocalLut({
+      id: `lut_${Date.now()}`,
+      name,
+      author: tr('Local', 'Local'),
+      category: tr('Look Pessoal', 'Personal Look'),
+      grade,
+      createdAt: new Date().toISOString(),
     });
-    if (res.ok) {
-      await refreshCloudData();
+    await refreshLocalVault();
+    showToast(
+      tr(
+        `Look "${name}" salvo localmente no dispositivo.`,
+        `Look "${name}" saved locally on device.`
+      )
+    );
+  };
+
+  const handleExportProjectJson = async () => {
+    const jsonString = serializeProjectBackup(project, mediaAssets, audioTracks);
+    const fileName = sanitizeProjectFileName(project.name, 'json');
+    const blob = new Blob([jsonString], { type: 'application/json' });
+    const outcome = await saveBlobWithPicker(
+      blob,
+      fileName,
+      "Projeto AJ_D'ANDRADE STUDIOS (.json)",
+      'application/json',
+      ['.json']
+    );
+    if (outcome === 'saved-picker') {
       showToast(
         tr(
-          `Look "${name}" salvo na biblioteca da nuvem.`,
-          `Look "${name}" saved to cloud library.`
+          `Projeto "${fileName}" salvo pronto para enviar por WhatsApp ou USB.`,
+          `Project "${fileName}" saved and ready to share via WhatsApp or USB.`
+        )
+      );
+    } else if (outcome === 'downloaded') {
+      showToast(
+        tr(
+          `Arquivo "${fileName}" exportado com todos os cortes e edições.`,
+          `File "${fileName}" exported with all cuts and edits.`
         )
       );
     }
   };
 
-  const handleCreateShareSession = async (): Promise<CloudReviewSession | null> => {
-    const snapshotDataUrl = captureFrameFnRef.current();
-    if (!snapshotDataUrl) return null;
-
-    if (user) {
-      const session = await createReviewShareInFirestore(user.uid, project, {
-        duration: totalDuration,
-        snapshotDataUrl,
-        gradeSummary: selectedClip?.grade.presetName || 'Rec.709 Natural',
-      });
-      setActiveShare(session);
-      showToast(tr('Sessão de revisão salva no Firestore.', 'Review session saved to Firestore.'));
-      return session;
-    }
-
-    const res = await fetch('/api/cloud/share', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        projectId: project.id,
-        projectName: project.name,
-        aspectRatio: project.aspectRatio,
-        duration: totalDuration,
-        snapshotDataUrl,
-        gradeSummary: selectedClip?.grade.presetName || 'Rec.709 Natural',
-      }),
-    });
-    if (res.ok) {
-      const data = await res.json();
-      setActiveShare(data.session);
-      showToast(tr('Link de revisão na nuvem gerado.', 'Cloud review link generated.'));
-      return data.session;
-    }
-    return null;
-  };
-
-  const handleAddReviewComment = async (shareId: string, author: string, text: string) => {
-    const timecode = `${Math.floor(currentTime / 60)
-      .toString()
-      .padStart(2, '0')}:${Math.floor(currentTime % 60)
-      .toString()
-      .padStart(2, '0')}:00`;
-
-    if (user) {
-      const newComment = await addReviewCommentInFirestore(user.uid, shareId, {
-        author,
-        timecode,
-        timeSeconds: currentTime,
-        text,
-        sessionOwnerId: activeShare?.ownerId,
-        shareVisibility: activeShare?.visibility || 'shared',
-      });
-      setActiveShare((prev) =>
-        prev && prev.shareId === shareId
-          ? { ...prev, comments: [...prev.comments, newComment] }
-          : prev
-      );
+  const handleImportProjectJson = async () => {
+    const picked = await openJsonWithPicker();
+    if (!picked) return;
+    const result = parseAndValidateProjectBackup(picked.content);
+    if (!result.ok) {
+      showToast(result.error);
       return;
     }
 
-    const res = await fetch(`/api/cloud/share/${shareId}/comments`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        author,
-        timecode,
-        timeSeconds: currentTime,
-        text,
-      }),
-    });
-    if (res.ok) {
-      const data = await res.json();
-      setActiveShare(data.session);
-    }
-  };
+    const imported = result.backup.project;
+    // Try auto-relinking any clips whose mediaId or filename matches media already on this device
+    const assetById = new Map(mediaAssets.map((a) => [a.id, a]));
+    const assetByName = new Map(mediaAssets.map((a) => [a.name.toLowerCase(), a]));
+    const audioByName = new Map(audioTracks.map((t) => [t.name.toLowerCase(), t]));
 
-  const handleApproveReviewSession = async (shareId: string) => {
-    if (user) {
-      await approveReviewShareInFirestore(shareId);
-      setActiveShare((prev) =>
-        prev && prev.shareId === shareId ? { ...prev, status: 'approved' } : prev
+    let missingCount = 0;
+    const relinkedClips = imported.clips.map((clip) => {
+      if (!clip.src.startsWith('local-media://')) return clip;
+      const match =
+        assetById.get(clip.mediaId) || assetByName.get(clip.name.toLowerCase());
+      if (match) {
+        return { ...clip, mediaId: match.id, src: match.src };
+      }
+      missingCount += 1;
+      return clip;
+    });
+
+    const relinkedAudio = imported.audioClips.map((a) => {
+      if (!a.src || !a.src.startsWith('local-audio://')) return a;
+      const match = audioByName.get(a.name.toLowerCase());
+      return match && match.src ? { ...a, src: match.src } : a;
+    });
+
+    const nextProject: ProjectState = {
+      ...imported,
+      clips: relinkedClips,
+      audioClips: relinkedAudio,
+      updatedAt: new Date().toISOString(),
+    };
+
+    setProject(nextProject);
+    setSelectedClipId(nextProject.clips[0]?.id || null);
+    setCurrentTime(0);
+
+    if (missingCount > 0) {
+      setWorkspace('cloud');
+      showToast(
+        tr(
+          `Projeto "${nextProject.name}" importado. Revincule ${missingCount} arquivo(s) de vídeo/áudio.`,
+          `Project "${nextProject.name}" imported. Relink ${missingCount} media file(s).`
+        )
       );
-      showToast(tr('Revisão aprovada e bloqueada.', 'Review approved and locked.'));
-      return;
-    }
-
-    const res = await fetch(`/api/cloud/share/${shareId}/approve`, {
-      method: 'POST',
-    });
-    if (res.ok) {
-      const data = await res.json();
-      setActiveShare(data.session);
-      showToast(tr('Revisão aprovada e bloqueada.', 'Review approved and locked.'));
+    } else {
+      showToast(
+        tr(
+          `Projeto "${nextProject.name}" carregado com sucesso.`,
+          `Project "${nextProject.name}" loaded successfully.`
+        )
+      );
     }
   };
+
+  const handleRelinkMediaFiles = (files: FileList) => {
+    const fileArr = Array.from(files);
+    const byName = new Map(fileArr.map((f) => [f.name.toLowerCase(), f]));
+    let relinked = 0;
+
+    setProject((prev) => {
+      const nextClips = prev.clips.map((clip) => {
+        if (!clip.src.startsWith('local-media://')) return clip;
+        const matchedFile = byName.get(clip.name.toLowerCase());
+        if (!matchedFile) return clip;
+        const url = URL.createObjectURL(matchedFile);
+        relinked += 1;
+        const kind = matchedFile.type.startsWith('video/') ? 'video' : 'image';
+        void persistLocalMediaToIndexedDb(clip.mediaId, matchedFile, kind, {
+          duration: clip.duration,
+          cameraProfile: tr('Revinculado Local', 'Relinked Local'),
+        });
+        setMediaAssets((assets) => {
+          const exists = assets.some((a) => a.id === clip.mediaId);
+          if (exists) {
+            return assets.map((a) => (a.id === clip.mediaId ? { ...a, src: url } : a));
+          }
+          return [
+            {
+              id: clip.mediaId,
+              name: matchedFile.name,
+              type: kind,
+              src: url,
+              duration: clip.duration,
+              width: 1920,
+              height: 1080,
+              cameraProfile: tr('Revinculado Local', 'Relinked Local'),
+              fps: 30,
+            },
+            ...assets,
+          ];
+        });
+        return { ...clip, src: url };
+      });
+
+      const nextAudio = prev.audioClips.map((a) => {
+        if (!a.src || !a.src.startsWith('local-audio://')) return a;
+        const matchedFile = byName.get(a.name.toLowerCase());
+        if (!matchedFile) return a;
+        const url = URL.createObjectURL(matchedFile);
+        relinked += 1;
+        return { ...a, src: url };
+      });
+
+      return {
+        ...prev,
+        clips: nextClips,
+        audioClips: nextAudio,
+        updatedAt: new Date().toISOString(),
+      };
+    });
+
+    if (relinked > 0) {
+      showToast(
+        tr(
+          `${relinked} arquivo(s) revinculado(s) e salvos localmente.`,
+          `${relinked} file(s) relinked and saved locally.`
+        )
+      );
+    } else {
+      showToast(
+        tr(
+          'Nenhum nome de arquivo correspondeu aos clipes pendentes.',
+          'No filenames matched the pending clips.'
+        )
+      );
+    }
+  };
+
+  const missingMediaCount = useMemo(
+    () =>
+      project.clips.filter((c) => c.src.startsWith('local-media://')).length +
+      project.audioClips.filter((a) => a.src && a.src.startsWith('local-audio://')).length,
+    [project.clips, project.audioClips]
+  );
 
   const handleDownloadSnapshot = (dataUrl: string) => {
     const a = document.createElement('a');
@@ -1591,7 +1715,7 @@ export default function App() {
     { id: 'edit', label: tr('Edição', 'Edit') },
     { id: 'color', label: tr('Cor', 'Color') },
     { id: 'deliver', label: tr('Entrega', 'Deliver') },
-    { id: 'cloud', label: tr('Nuvem', 'Cloud') },
+    { id: 'cloud', label: tr('Local', 'Local') },
   ];
 
   return (
@@ -1599,19 +1723,19 @@ export default function App() {
       {!cleanInterface && (
         <>
           {/* Top Bar Contract: 3 zones separated by gap-8 */}
-          <header className="h-12 px-5 border-b border-[#22252C] bg-[#141619] flex items-center justify-between gap-8 shrink-0">
+          <header className="h-12 px-4 sm:px-5 border-b border-[#22252C] bg-[#141619] flex items-center justify-between gap-4 sm:gap-8 shrink-0 overflow-x-auto">
             <a
-              href="/"
+              href="./"
               onClick={(e) => {
                 e.preventDefault();
                 setWorkspace('edit');
               }}
               className="font-display text-base font-bold tracking-tight text-[#ECEEF2] whitespace-nowrap shrink-0"
             >
-              AJA Studios
+              AJ_D&apos;ANDRADE STUDIOS
             </a>
 
-            <nav className="flex items-center gap-6 h-full">
+            <nav className="flex items-center gap-4 sm:gap-6 h-full">
               {NAV_ITEMS.map((item) => {
                 const active = workspace === item.id;
                 return (
@@ -1631,42 +1755,35 @@ export default function App() {
               })}
             </nav>
 
-            <div className="flex items-center gap-2.5 shrink-0">
+            <div className="flex items-center gap-2 shrink-0">
+              <PWAInstallButton />
+
               <button
                 type="button"
-                disabled={signingIn}
-                onClick={() => {
-                  if (user) {
-                    setWorkspace('cloud');
-                  } else {
-                    void signInWithGoogle();
-                  }
-                }}
+                onClick={() => void handleExportProjectJson()}
                 className="px-2.5 py-1.5 rounded bg-[#1B1E25] hover:bg-[#232731] border border-[#2C313C] text-xs font-medium text-[#ECEEF2] transition-colors whitespace-nowrap shrink-0 flex items-center gap-1.5"
-                title={user ? user.email || 'Firebase' : tr('Entrar com Google (Firebase)', 'Sign in with Google (Firebase)')}
+                title={tr(
+                  'Exportar projeto (.json) para transferir entre PC e celular',
+                  'Export project (.json) to transfer between desktop and mobile'
+                )}
               >
-                <span
-                  className={`w-1.5 h-1.5 rounded-full ${
-                    user ? 'bg-[#34D399]' : 'bg-[#8B929E]'
-                  }`}
-                />
-                {user
-                  ? (user.displayName?.split(' ')[0] || 'Cloud')
-                  : tr('Entrar', 'Sign in')}
+                <FileJson className="w-3.5 h-3.5 text-[#E58E26]" />
+                <span className="hidden md:inline">{tr('Exportar Projeto', 'Export Project')}</span>
+                <span className="md:hidden">.json</span>
               </button>
 
               <button
                 type="button"
                 onClick={() => setWorkspace('deliver')}
-                className="px-3.5 py-1.5 rounded bg-[#E58E26] hover:bg-[#F09A32] text-[#111214] text-xs font-semibold transition-colors whitespace-nowrap shrink-0"
+                className="px-3 py-1.5 rounded bg-[#E58E26] hover:bg-[#F09A32] text-[#111214] text-xs font-semibold transition-colors whitespace-nowrap shrink-0"
               >
                 {tr('Exportar Vídeo', 'Export Video')}
               </button>
             </div>
           </header>
 
-          {/* Secondary Workspace Context Bar (Project Name & Quick AI Color / Focus / Language Controls) */}
-          <div className="px-5 py-2 border-b border-[#1E2027] bg-[#121316] flex flex-wrap items-center justify-between gap-3">
+          {/* Secondary Workspace Context Bar */}
+          <div className="px-4 sm:px-5 py-2 border-b border-[#1E2027] bg-[#121316] flex flex-wrap items-center justify-between gap-3">
             <div className="flex items-center gap-3 min-w-0">
               <input
                 type="text"
@@ -1678,11 +1795,10 @@ export default function App() {
               <span className="text-xs text-[#7B828F] font-mono tabular-nums whitespace-nowrap">
                 {project.aspectRatio} · {project.clips.length} {tr('clipes', 'clips')} · {totalDuration.toFixed(1)}s
               </span>
-              {project.cloudSyncedAt && (
-                <span className="text-xs text-[#34D399] hidden sm:inline whitespace-nowrap">
-                  {tr('Sincronizado na nuvem', 'Synced to cloud')}
-                </span>
-              )}
+              <span className="text-xs text-[#34D399] hidden sm:inline-flex items-center gap-1 whitespace-nowrap">
+                <HardDrive className="w-3 h-3" />
+                {tr('Salvo localmente', 'Saved locally')}
+              </span>
             </div>
 
             <div className="flex items-center gap-2">
@@ -2060,6 +2176,8 @@ export default function App() {
                 }
                 onCaptureFrameBase64={() => captureFrameFnRef.current()}
                 onSyncCurrentProject={handleSyncProjectToCloud}
+                onExportProjectJson={handleExportProjectJson}
+                onExportSaved={() => void refreshLocalVault()}
               />
             </div>
           </div>
@@ -2097,50 +2215,49 @@ export default function App() {
               />
             </div>
             <div className="lg:col-span-7">
-              <CloudPanel
+              <LocalVaultPanel
                 project={project}
-                currentTime={currentTime}
-                cloudProjects={cloudProjects}
-                cloudLuts={cloudLuts}
-                activeShare={activeShare}
-                loadingCloud={loadingCloud}
-                onSyncCurrentProject={handleSyncProjectToCloud}
-                onLoadCloudProject={(summary) => {
+                savedProjects={cloudProjects}
+                savedLuts={cloudLuts}
+                savedExports={savedExports}
+                missingMediaCount={missingMediaCount}
+                loading={loadingCloud}
+                onSaveProjectLocal={handleSyncProjectToCloud}
+                onLoadProjectLocal={(summary) => {
                   setProject(summary.project);
                   setSelectedClipId(summary.project.clips[0]?.id || null);
                   setCurrentTime(0);
                   showToast(
                     tr(
-                      `Projeto "${summary.name}" carregado da nuvem.`,
-                      `Project "${summary.name}" loaded from cloud.`
+                      `Projeto "${summary.name}" carregado do dispositivo.`,
+                      `Project "${summary.name}" loaded from device.`
                     )
                   );
                 }}
-                onDeleteCloudProject={async (id) => {
-                  if (user) {
-                    await deleteProjectFromFirestore(id);
-                    return;
-                  }
-                  await fetch(`/api/cloud/projects/${id}`, { method: 'DELETE' });
-                  await refreshCloudData();
+                onDeleteProjectLocal={async (id) => {
+                  await deleteLocalProject(id);
+                  await refreshLocalVault();
                 }}
-                onDeleteCloudLut={async (id) => {
-                  if (user) {
-                    await deleteLutFromFirestore(id);
-                    return;
-                  }
-                  await fetch(`/api/cloud/luts/${id}`, { method: 'DELETE' });
-                  await refreshCloudData();
+                onDeleteLutLocal={async (id) => {
+                  await deleteLocalLut(id);
+                  await refreshLocalVault();
                 }}
-                onCreateShareSession={handleCreateShareSession}
-                onAddReviewComment={handleAddReviewComment}
-                onApproveReviewSession={handleApproveReviewSession}
+                onDeleteExportLocal={async (id) => {
+                  await deleteLocalExportBlob(id);
+                  await refreshLocalVault();
+                }}
+                onExportProjectJson={handleExportProjectJson}
+                onImportProjectJson={handleImportProjectJson}
+                onRelinkMediaFiles={handleRelinkMediaFiles}
+                onNotify={showToast}
               />
             </div>
           </div>
         )}
       </main>
       )}
+
+      <OfflineIndicator />
 
       {/* Non-intrusive Studio Toast Notification */}
       {toastMsg && (

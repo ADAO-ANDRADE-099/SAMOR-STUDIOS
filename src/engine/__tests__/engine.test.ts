@@ -65,6 +65,12 @@ import {
   resolveClipAudioFades,
   scheduleAudioGainEnvelope,
 } from '../audioFades';
+import {
+  formatBytes,
+  parseAndValidateProjectBackup,
+  sanitizeProjectFileName,
+  serializeProjectBackup,
+} from '../localStorageDb';
 
 function makeMockClip(overrides: Partial<TimelineClip> = {}): TimelineClip {
   return {
@@ -949,6 +955,96 @@ describe('audioFades engine', () => {
     assert.ok(
       curveCalls[0].time + (curveCalls[0].dur ?? 0) < curveCalls[1].time,
       'fade-in curve window must end strictly before fade-out curve starts'
+    );
+  });
+});
+
+describe('localStorageDb backup & helpers', () => {
+  it('serializes a lightweight JSON project backup stripping ephemeral blob URLs and roundtrips cleanly', () => {
+    const clip = makeMockClip({
+      id: 'clip_local_1',
+      mediaId: 'vid_local_1',
+      name: 'viagem-praia.mp4',
+      src: 'blob:http://localhost:3000/abc-123',
+      duration: 8.5,
+      keyframes: [
+        { id: 'kf1', timeOffset: 0, property: 'opacity', value: 0, easing: 'ease-in-out' },
+        { id: 'kf2', timeOffset: 2, property: 'opacity', value: 1, easing: 'ease-in-out' },
+      ],
+    });
+    const project = {
+      id: 'proj_test',
+      name: 'Edição Pessoal Verão',
+      aspectRatio: '9:16' as const,
+      fps: 30,
+      clips: [clip],
+      textOverlays: [],
+      subtitles: [],
+      audioClips: [
+        {
+          id: 'aud_1',
+          name: 'trilha.mp3',
+          mood: 'Local',
+          startTime: 0,
+          duration: 8.5,
+          volume: 0.7,
+          waveformSeed: 12,
+          src: 'blob:http://localhost:3000/audio-999',
+        },
+      ],
+      updatedAt: '2026-12-26T00:00:00.000Z',
+    };
+    const assets = [
+      {
+        id: 'vid_local_1',
+        name: 'viagem-praia.mp4',
+        type: 'video' as const,
+        src: 'blob:http://localhost:3000/abc-123',
+        duration: 8.5,
+        width: 1080,
+        height: 1920,
+        cameraProfile: 'Local',
+        fps: 30,
+      },
+    ];
+    const audioTracks = [
+      {
+        id: 'aud_1',
+        name: 'trilha.mp3',
+        mood: 'Local',
+        duration: 8.5,
+        seed: 12,
+        src: 'blob:http://localhost:3000/audio-999',
+      },
+    ];
+
+    const json = serializeProjectBackup(project, assets, audioTracks);
+    assert.ok(!json.includes('blob:http'), 'serialized JSON must not leak ephemeral blob URLs');
+    assert.ok(json.includes('local-media://vid_local_1'));
+    assert.ok(json.includes('local-audio://aud_1'));
+
+    const parsed = parseAndValidateProjectBackup(json);
+    assert.equal(parsed.ok, true);
+    if (parsed.ok) {
+      assert.equal(parsed.backup.project.name, 'Edição Pessoal Verão');
+      assert.equal(parsed.backup.project.clips[0].keyframes?.length, 2);
+      assert.equal(parsed.backup.mediaManifest.length, 2);
+    }
+  });
+
+  it('rejects empty, malformed, or unrelated JSON files safely', () => {
+    assert.equal(parseAndValidateProjectBackup('').ok, false);
+    assert.equal(parseAndValidateProjectBackup('{invalid json').ok, false);
+    assert.equal(parseAndValidateProjectBackup('{"hello":"world"}').ok, false);
+  });
+
+  it('formats byte sizes and sanitizes accented project filenames', () => {
+    assert.equal(formatBytes(0), '0 B');
+    assert.equal(formatBytes(512), '512 B');
+    assert.equal(formatBytes(1024 * 1024 * 2.5), '2.5 MB');
+    assert.equal(
+      sanitizeProjectFileName('Edição Vídeo São Paulo! 2026', 'json'),
+      'edicao-video-sao-paulo-2026.json'
     );
   });
 });

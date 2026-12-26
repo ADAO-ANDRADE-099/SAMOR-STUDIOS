@@ -1219,7 +1219,7 @@ Para cada clipe, confirme ou refine o syncOffsetSec (entre -3.0 e +3.0 segundos)
   }
 
   app.listen(PORT, '0.0.0.0', () => {
-    console.log(`AJA Studios server listening on http://0.0.0.0:${PORT}`);
+    console.log(`AJ_D'ANDRADE STUDIOS server listening on http://0.0.0.0:${PORT}`);
   });
 }
 

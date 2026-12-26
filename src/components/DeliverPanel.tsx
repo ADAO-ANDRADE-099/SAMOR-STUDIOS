@@ -6,10 +6,12 @@ import {
   Film,
   Image as ImageIcon,
   Layers,
-  CloudUpload,
+  Save,
   Square,
   AlertCircle,
   Clock,
+  FileJson,
+  FolderOutput,
 } from 'lucide-react';
 import type {
   AspectRatioPreset,
@@ -26,8 +28,13 @@ import { evaluateClipAnimatedTransform } from '../engine/keyframes';
 import { resolveMultiCamSourceAtTime } from '../engine/multiCamSync';
 import { createExportAudioSession } from '../engine/audioPlaybackEngine';
 import { gradeHasActiveSelectiveMasks, WebGLColorProcessor } from '../engine/webglColorEngine';
+import {
+  isFileSystemAccessSupported,
+  isWebCodecsSupported,
+  saveBlobWithPicker,
+  saveLocalExportBlob,
+} from '../engine/localStorageDb';
 import { useLanguage } from '../i18n/LanguageContext';
-import { AdSenseUnit } from './AdSenseUnit';
 
 interface DeliverPanelProps {
   project: ProjectState;
@@ -36,6 +43,8 @@ interface DeliverPanelProps {
   onChangeAspectRatio: (ratio: AspectRatioPreset) => void;
   onCaptureFrameBase64: () => string | null;
   onSyncCurrentProject: () => Promise<void>;
+  onExportProjectJson?: () => Promise<void>;
+  onExportSaved?: () => void;
 }
 
 interface ExportTarget {
@@ -369,6 +378,8 @@ export const DeliverPanel: React.FC<DeliverPanelProps> = ({
   onChangeAspectRatio,
   onCaptureFrameBase64,
   onSyncCurrentProject,
+  onExportProjectJson,
+  onExportSaved,
 }) => {
   const { lang, tr } = useLanguage();
   const [mode, setMode] = useState<DeliverMode>('single');
@@ -378,6 +389,9 @@ export const DeliverPanel: React.FC<DeliverPanelProps> = ({
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
   const [downloadUrl, setDownloadUrl] = useState<string | null>(null);
   const [fileName, setFileName] = useState<string>('');
+  const lastRenderedBlobRef = useRef<Blob | null>(null);
+  const fsaSupported = isFileSystemAccessSupported();
+  const webCodecsSupported = isWebCodecsSupported();
 
   // Cloud Batch Render Queue State
   const [selectedCloudIds, setSelectedCloudIds] = useState<string[]>([]);
@@ -411,15 +425,56 @@ export const DeliverPanel: React.FC<DeliverPanelProps> = ({
     try {
       const result = await renderProjectToBlob(project, audioTracks, selectedTarget, setProgress);
       const url = URL.createObjectURL(result.blob);
+      lastRenderedBlobRef.current = result.blob;
       setFileName(result.fileName);
       setDownloadUrl(url);
+
+      // Persist finished export locally in IndexedDB (100% offline, zero upload)
+      try {
+        await saveLocalExportBlob({
+          id: `exp_${Date.now()}`,
+          projectName: project.name,
+          fileName: result.fileName,
+          platform: selectedTarget.platform,
+          width: selectedTarget.width,
+          height: selectedTarget.height,
+          sizeBytes: result.blob.size,
+          mimeType: result.blob.type || 'video/webm',
+          createdAt: new Date().toISOString(),
+          blob: result.blob,
+        });
+        onExportSaved?.();
+      } catch {
+        // Keep downloadable blob in memory even if IndexedDB quota is tight
+      }
+
       setStatusMessage(
-        tr('Renderização concluída com sucesso.', 'Render completed successfully.')
+        tr(
+          'Renderização local concluída e salva neste dispositivo.',
+          'Local render completed and saved on this device.'
+        )
       );
     } catch (err: any) {
       setStatusMessage(err?.message || tr('Erro ao exportar vídeo.', 'Error exporting video.'));
     } finally {
       setRendering(false);
+    }
+  };
+
+  const handleSaveRenderedToDisk = async () => {
+    const blob = lastRenderedBlobRef.current;
+    if (!blob || !fileName) return;
+    const outcome = await saveBlobWithPicker(
+      blob,
+      fileName,
+      'Vídeo WebM (.webm)',
+      blob.type || 'video/webm',
+      ['.webm']
+    );
+    if (outcome === 'saved-picker') {
+      setStatusMessage(
+        tr(`"${fileName}" salvo na pasta escolhida do dispositivo.`, `"${fileName}" saved to chosen device folder.`)
+      );
     }
   };
 
@@ -555,13 +610,18 @@ export const DeliverPanel: React.FC<DeliverPanelProps> = ({
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <h3 className="text-sm font-semibold text-[#ECEEF2]">
-            {tr('Entrega Rápida para Redes Sociais', 'Quick Social Delivery')}
+            {tr('Exportação Local (100% no Dispositivo)', 'Local Export (100% On-Device)')}
           </h3>
           <p className="text-xs text-[#8B929E]">
-            {tr(
-              'Exporte o projeto atual ou enfileire múltiplos projetos da nuvem em lote.',
-              'Export the current project or batch queue multiple cloud projects.'
-            )}
+            {webCodecsSupported
+              ? tr(
+                  'Processamento local via GPU/CPU sem envio à internet. WebCodecs disponível neste navegador.',
+                  'Local GPU/CPU rendering with zero uploads. WebCodecs available in this browser.'
+                )
+              : tr(
+                  'Processamento local no próprio dispositivo sem envio à internet (motor WebGL + Web Audio).',
+                  'Local on-device rendering with zero uploads (WebGL + Web Audio engine).'
+                )}
           </p>
         </div>
 
@@ -587,7 +647,7 @@ export const DeliverPanel: React.FC<DeliverPanelProps> = ({
             }`}
           >
             <Layers className="w-3.5 h-3.5" />
-            {tr('Fila na Nuvem', 'Cloud Queue')} ({cloudProjects.length})
+            {tr('Fila Local', 'Local Queue')} ({cloudProjects.length})
           </button>
         </div>
       </div>
@@ -637,7 +697,18 @@ export const DeliverPanel: React.FC<DeliverPanelProps> = ({
                 {project.clips.length} {tr('clipes', 'clips')}
               </div>
 
-              <div className="flex items-center gap-2">
+              <div className="flex flex-wrap items-center gap-2">
+                {onExportProjectJson && (
+                  <button
+                    type="button"
+                    onClick={() => void onExportProjectJson()}
+                    className="flex items-center gap-1.5 px-3 py-2 rounded-lg bg-[#1E2128] hover:bg-[#272B34] border border-[#2D323D] text-xs font-medium text-[#ECEEF2] transition-colors whitespace-nowrap"
+                  >
+                    <FileJson className="w-3.5 h-3.5 text-[#E58E26]" />
+                    {tr('Exportar Projeto (.json)', 'Export Project (.json)')}
+                  </button>
+                )}
+
                 <button
                   type="button"
                   onClick={handleDownloadThumbnail}
@@ -682,14 +753,26 @@ export const DeliverPanel: React.FC<DeliverPanelProps> = ({
                 </div>
 
                 {downloadUrl && (
-                  <a
-                    href={downloadUrl}
-                    download={fileName}
-                    className="flex items-center gap-1.5 px-3 py-1 rounded bg-[#34D399] text-[#0B1210] font-semibold hover:bg-[#4ADE80] transition-colors whitespace-nowrap"
-                  >
-                    <Download className="w-3.5 h-3.5" />
-                    {tr('Baixar Vídeo (.webm)', 'Download Video (.webm)')}
-                  </a>
+                  <div className="flex items-center gap-2">
+                    {fsaSupported && (
+                      <button
+                        type="button"
+                        onClick={() => void handleSaveRenderedToDisk()}
+                        className="flex items-center gap-1.5 px-3 py-1 rounded bg-[#E58E26] text-[#111214] font-semibold hover:bg-[#F09A32] transition-colors whitespace-nowrap"
+                      >
+                        <FolderOutput className="w-3.5 h-3.5" />
+                        {tr('Salvar na Pasta...', 'Save to Folder...')}
+                      </button>
+                    )}
+                    <a
+                      href={downloadUrl}
+                      download={fileName}
+                      className="flex items-center gap-1.5 px-3 py-1 rounded bg-[#34D399] text-[#0B1210] font-semibold hover:bg-[#4ADE80] transition-colors whitespace-nowrap"
+                    >
+                      <Download className="w-3.5 h-3.5" />
+                      {tr('Baixar (.webm)', 'Download (.webm)')}
+                    </a>
+                  </div>
                 )}
               </div>
             )}
@@ -729,18 +812,18 @@ export const DeliverPanel: React.FC<DeliverPanelProps> = ({
               {syncingProject ? (
                 <Loader2 className="w-3 h-3 animate-spin" />
               ) : (
-                <CloudUpload className="w-3 h-3" />
+                <Save className="w-3 h-3" />
               )}
-              {tr('Adicionar projeto atual à nuvem', 'Add current project to cloud')}
+              {tr('Salvar projeto atual na fila local', 'Save current project to local queue')}
             </button>
           </div>
 
-          {/* Selectable Cloud Projects List */}
+          {/* Selectable Local Projects List */}
           {cloudProjects.length === 0 ? (
             <div className="p-4 rounded bg-[#111215] border border-[#242830] text-xs text-[#8B929E] text-center">
               {tr(
-                'Nenhum projeto salvo na nuvem. Clique em "Adicionar projeto atual à nuvem" acima para enfileirar sua edição.',
-                'No cloud projects saved yet. Click "Add current project to cloud" above to queue your edit.'
+                'Nenhum projeto salvo neste dispositivo. Clique no botão acima para adicionar sua edição à fila local.',
+                'No projects saved on this device yet. Click the button above to queue your edit locally.'
               )}
             </div>
           ) : (
@@ -920,8 +1003,6 @@ export const DeliverPanel: React.FC<DeliverPanelProps> = ({
           )}
         </div>
       )}
-
-      <AdSenseUnit placement="deliver" />
     </div>
   );
 };

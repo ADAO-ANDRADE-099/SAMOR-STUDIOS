@@ -194,7 +194,7 @@ export async function saveProjectToFirestore(
   const safeProject: ProjectState = stripUndefined({
     ...project,
     id: safeId,
-    name: (project.name || 'Projeto AJA Studios').trim().slice(0, 120) || 'Projeto AJA Studios',
+    name: (project.name || "Projeto AJ_D'ANDRADE STUDIOS").trim().slice(0, 120) || "Projeto AJ_D'ANDRADE STUDIOS",
     aspectRatio: normalizeAspectRatio(project.aspectRatio),
     fps: Math.max(12, Math.min(120, Math.round(project.fps || 30))),
     updatedAt: nowIso,

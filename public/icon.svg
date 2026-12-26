@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
+  <rect width="512" height="512" rx="108" fill="#111214" />
+  <rect x="28" y="28" width="456" height="456" rx="88" fill="#17191E" stroke="#2A2F3A" stroke-width="6" />
+  <!-- Cinema aperture / frame mark -->
+  <path d="M126 176v-26a24 24 0 0 1 24-24h26M336 126h26a24 24 0 0 1 24 24v26M386 336v26a24 24 0 0 1-24 24h-26M176 386h-26a24 24 0 0 1-24-24v-26" fill="none" stroke="#E58E26" stroke-width="20" stroke-linecap="round" stroke-linejoin="round" />
+  <!-- Stylized play/prism triangle -->
+  <path d="M214 176L348 256L214 336V176Z" fill="#E58E26" />
+  <path d="M214 176L282 256L214 336V176Z" fill="#F5A841" opacity="0.55" />
+  <!-- Accent dot -->
+  <circle cx="358" cy="154" r="14" fill="#ECEEF2" opacity="0.9" />
+</svg>
