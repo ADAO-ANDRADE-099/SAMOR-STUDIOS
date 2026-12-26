@@ -1,0 +1,6 @@
+{
+  "name": "Lumina Studio",
+  "description": "Estúdio intuitivo de edição de vídeo e correção de cor profissional para criadores de conteúdo, com exportação rápida para redes sociais e sincronização na nuvem.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

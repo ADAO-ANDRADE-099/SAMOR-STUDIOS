@@ -1,0 +1,507 @@
+{
+  "projects": {
+    "proj_cloud_alpes": {
+      "id": "proj_cloud_alpes",
+      "name": "Reels Viagem Alpes",
+      "aspectRatio": "9:16",
+      "fps": 30,
+      "clipCount": 2,
+      "totalDuration": 7,
+      "updatedAt": "2026-12-04T21:20:47.409Z",
+      "project": {
+        "id": "proj_cloud_alpes",
+        "name": "Reels Viagem Alpes",
+        "aspectRatio": "9:16",
+        "fps": 30,
+        "clips": [
+          {
+            "id": "c_alpes_1",
+            "mediaId": "media_alpine_drone",
+            "name": "A004_DroneAlpes_4K.mov",
+            "type": "image",
+            "src": "/src/assets/images/clip_alpine_mist_1796057301895.jpg",
+            "startTime": 0,
+            "duration": 3.5,
+            "inPoint": 0,
+            "speed": 1,
+            "scale": 1.05,
+            "panX": 0,
+            "panY": 0,
+            "transitionIn": "fade-black",
+            "transitionDuration": 0.4,
+            "volume": 1,
+            "grade": {
+              "presetId": "teal-orange",
+              "presetName": "Teal & Orange Pro",
+              "lift": {
+                "r": -0.06,
+                "g": 0.02,
+                "b": 0.06,
+                "luma": -0.02
+              },
+              "gamma": {
+                "r": 0.03,
+                "g": 0,
+                "b": -0.02,
+                "luma": 0.02
+              },
+              "gain": {
+                "r": 0.06,
+                "g": 0.02,
+                "b": -0.05,
+                "luma": 0.02
+              },
+              "offset": {
+                "r": 0,
+                "g": 0,
+                "b": 0,
+                "luma": 0
+              },
+              "temperature": 10,
+              "tint": -2,
+              "contrast": 1.14,
+              "pivot": 0.48,
+              "saturation": 1.1,
+              "vibrance": 0.16,
+              "highlights": -0.1,
+              "shadows": 0.06,
+              "clarity": 0.15,
+              "vignette": 0.16,
+              "filmGrain": 0.08,
+              "curves": {
+                "master": [
+                  {
+                    "x": 0,
+                    "y": 0
+                  },
+                  {
+                    "x": 0.25,
+                    "y": 0.25
+                  },
+                  {
+                    "x": 0.75,
+                    "y": 0.75
+                  },
+                  {
+                    "x": 1,
+                    "y": 1
+                  }
+                ],
+                "red": [
+                  {
+                    "x": 0,
+                    "y": 0
+                  },
+                  {
+                    "x": 1,
+                    "y": 1
+                  }
+                ],
+                "green": [
+                  {
+                    "x": 0,
+                    "y": 0
+                  },
+                  {
+                    "x": 1,
+                    "y": 1
+                  }
+                ],
+                "blue": [
+                  {
+                    "x": 0,
+                    "y": 0
+                  },
+                  {
+                    "x": 1,
+                    "y": 1
+                  }
+                ]
+              },
+              "nodes": {
+                "exposure": true,
+                "balance": true,
+                "curvesAndLut": true,
+                "filmEffects": true
+              }
+            }
+          },
+          {
+            "id": "c_alpes_2",
+            "mediaId": "media_golden_street",
+            "name": "A001_HoraDourada_35mm.mov",
+            "type": "image",
+            "src": "/src/assets/images/clip_golden_cinema_1796057301196.jpg",
+            "startTime": 3.5,
+            "duration": 3.5,
+            "inPoint": 0,
+            "speed": 1,
+            "scale": 1.04,
+            "panX": 0,
+            "panY": 0,
+            "transitionIn": "dissolve",
+            "transitionDuration": 0.5,
+            "volume": 1,
+            "grade": {
+              "presetId": "ai-skin-warm",
+              "presetName": "Pele Natural Quente",
+              "lift": {
+                "r": -0.01,
+                "g": 0,
+                "b": 0.02,
+                "luma": 0
+              },
+              "gamma": {
+                "r": 0.04,
+                "g": 0.01,
+                "b": -0.03,
+                "luma": 0.03
+              },
+              "gain": {
+                "r": 0.02,
+                "g": 0.01,
+                "b": -0.01,
+                "luma": 0
+              },
+              "offset": {
+                "r": 0,
+                "g": 0,
+                "b": 0,
+                "luma": 0
+              },
+              "temperature": 10,
+              "tint": 3,
+              "contrast": 1.06,
+              "pivot": 0.48,
+              "saturation": 1.02,
+              "vibrance": 0.16,
+              "highlights": -0.08,
+              "shadows": 0.1,
+              "clarity": 0,
+              "vignette": 0,
+              "filmGrain": 0,
+              "curves": {
+                "master": [
+                  {
+                    "x": 0,
+                    "y": 0
+                  },
+                  {
+                    "x": 0.25,
+                    "y": 0.25
+                  },
+                  {
+                    "x": 0.75,
+                    "y": 0.75
+                  },
+                  {
+                    "x": 1,
+                    "y": 1
+                  }
+                ],
+                "red": [
+                  {
+                    "x": 0,
+                    "y": 0
+                  },
+                  {
+                    "x": 1,
+                    "y": 1
+                  }
+                ],
+                "green": [
+                  {
+                    "x": 0,
+                    "y": 0
+                  },
+                  {
+                    "x": 1,
+                    "y": 1
+                  }
+                ],
+                "blue": [
+                  {
+                    "x": 0,
+                    "y": 0
+                  },
+                  {
+                    "x": 1,
+                    "y": 1
+                  }
+                ]
+              },
+              "nodes": {
+                "exposure": true,
+                "balance": true,
+                "curvesAndLut": true,
+                "filmEffects": true
+              }
+            }
+          }
+        ],
+        "textOverlays": [
+          {
+            "id": "txt_alpes_1",
+            "text": "Amanhecer nos Alpes",
+            "startTime": 0.4,
+            "duration": 2.6,
+            "position": "center",
+            "style": "bold-social",
+            "color": "#ECEEF2",
+            "fontSize": 30
+          }
+        ],
+        "audioClips": [],
+        "updatedAt": "2026-12-04T21:20:47.409Z",
+        "cloudSyncedAt": "2026-12-04T21:20:47.409Z"
+      }
+    },
+    "proj_cloud_estudio": {
+      "id": "proj_cloud_estudio",
+      "name": "Review Setup Estúdio",
+      "aspectRatio": "16:9",
+      "fps": 30,
+      "clipCount": 2,
+      "totalDuration": 7.5,
+      "updatedAt": "2026-12-04T21:20:47.409Z",
+      "project": {
+        "id": "proj_cloud_estudio",
+        "name": "Review Setup Estúdio",
+        "aspectRatio": "16:9",
+        "fps": 30,
+        "clips": [
+          {
+            "id": "c_est_1",
+            "mediaId": "media_creator_studio",
+            "name": "A002_EstudioCreator_Key.mov",
+            "type": "image",
+            "src": "/src/assets/images/clip_creator_studio_1796057301736.jpg",
+            "startTime": 0,
+            "duration": 4,
+            "inPoint": 0,
+            "speed": 1,
+            "scale": 1.02,
+            "panX": 0,
+            "panY": 0,
+            "transitionIn": "none",
+            "transitionDuration": 0.4,
+            "volume": 1,
+            "grade": {
+              "presetId": "vlog-crisp",
+              "presetName": "Vlog Claro & Nítido",
+              "lift": {
+                "r": 0,
+                "g": 0,
+                "b": 0,
+                "luma": 0
+              },
+              "gamma": {
+                "r": 0.01,
+                "g": 0,
+                "b": -0.01,
+                "luma": 0.04
+              },
+              "gain": {
+                "r": 0.01,
+                "g": 0.01,
+                "b": 0,
+                "luma": 0.04
+              },
+              "offset": {
+                "r": 0,
+                "g": 0,
+                "b": 0,
+                "luma": 0
+              },
+              "temperature": 4,
+              "tint": 0,
+              "contrast": 1.12,
+              "pivot": 0.5,
+              "saturation": 1.08,
+              "vibrance": 0.2,
+              "highlights": -0.06,
+              "shadows": 0.14,
+              "clarity": 0.25,
+              "vignette": 0,
+              "filmGrain": 0,
+              "curves": {
+                "master": [
+                  {
+                    "x": 0,
+                    "y": 0
+                  },
+                  {
+                    "x": 0.25,
+                    "y": 0.25
+                  },
+                  {
+                    "x": 0.75,
+                    "y": 0.75
+                  },
+                  {
+                    "x": 1,
+                    "y": 1
+                  }
+                ],
+                "red": [
+                  {
+                    "x": 0,
+                    "y": 0
+                  },
+                  {
+                    "x": 1,
+                    "y": 1
+                  }
+                ],
+                "green": [
+                  {
+                    "x": 0,
+                    "y": 0
+                  },
+                  {
+                    "x": 1,
+                    "y": 1
+                  }
+                ],
+                "blue": [
+                  {
+                    "x": 0,
+                    "y": 0
+                  },
+                  {
+                    "x": 1,
+                    "y": 1
+                  }
+                ]
+              },
+              "nodes": {
+                "exposure": true,
+                "balance": true,
+                "curvesAndLut": true,
+                "filmEffects": true
+              }
+            }
+          },
+          {
+            "id": "c_est_2",
+            "mediaId": "media_neon_rain",
+            "name": "A003_NoiteChuva_50mm.mov",
+            "type": "image",
+            "src": "/src/assets/images/clip_neon_night_1796057301103.jpg",
+            "startTime": 4,
+            "duration": 3.5,
+            "inPoint": 0,
+            "speed": 1,
+            "scale": 1.04,
+            "panX": 0,
+            "panY": 0,
+            "transitionIn": "slide-left",
+            "transitionDuration": 0.5,
+            "volume": 1,
+            "grade": {
+              "presetId": "kodak-2383",
+              "presetName": "Kodak 2383 Cinema",
+              "lift": {
+                "r": -0.02,
+                "g": 0.01,
+                "b": 0.04,
+                "luma": -0.03
+              },
+              "gamma": {
+                "r": 0.03,
+                "g": 0.01,
+                "b": -0.02,
+                "luma": 0.01
+              },
+              "gain": {
+                "r": 0.05,
+                "g": 0.02,
+                "b": -0.04,
+                "luma": 0.02
+              },
+              "offset": {
+                "r": 0,
+                "g": 0,
+                "b": 0,
+                "luma": 0
+              },
+              "temperature": 8,
+              "tint": 2,
+              "contrast": 1.18,
+              "pivot": 0.46,
+              "saturation": 1.06,
+              "vibrance": 0.12,
+              "highlights": -0.14,
+              "shadows": -0.06,
+              "clarity": 0,
+              "vignette": 0.22,
+              "filmGrain": 0.12,
+              "curves": {
+                "master": [
+                  {
+                    "x": 0,
+                    "y": 0
+                  },
+                  {
+                    "x": 0.25,
+                    "y": 0.25
+                  },
+                  {
+                    "x": 0.75,
+                    "y": 0.75
+                  },
+                  {
+                    "x": 1,
+                    "y": 1
+                  }
+                ],
+                "red": [
+                  {
+                    "x": 0,
+                    "y": 0
+                  },
+                  {
+                    "x": 1,
+                    "y": 1
+                  }
+                ],
+                "green": [
+                  {
+                    "x": 0,
+                    "y": 0
+                  },
+                  {
+                    "x": 1,
+                    "y": 1
+                  }
+                ],
+                "blue": [
+                  {
+                    "x": 0,
+                    "y": 0
+                  },
+                  {
+                    "x": 1,
+                    "y": 1
+                  }
+                ]
+              },
+              "nodes": {
+                "exposure": true,
+                "balance": true,
+                "curvesAndLut": true,
+                "filmEffects": true
+              }
+            }
+          }
+        ],
+        "textOverlays": [],
+        "audioClips": [],
+        "updatedAt": "2026-12-04T21:20:47.409Z",
+        "cloudSyncedAt": "2026-12-04T21:20:47.409Z"
+      }
+    }
+  },
+  "luts": {},
+  "shares": {}
+}
